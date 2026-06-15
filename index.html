@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Venticool Serial Monitor</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #0f172a; color: #e2e8f0; margin: 0; padding: 30px; }
+        .wrapper { max-width: 800px; margin: 0 auto; }
+        .header-panel { background: #1e293b; padding: 20px; border-radius: 12px; border-left: 5px solid #38bdf8; margin-bottom: 25px; display: flex; justify-content: space-between; align-items: center; }
+        .btn { padding: 12px 24px; font-weight: bold; border-radius: 6px; border: none; cursor: pointer; font-size: 14px; transition: 0.2s; }
+        .btn-connect { background: #38bdf8; color: #0f172a; }
+        .btn-connect:hover { background: #0ea5e9; }
+        .btn-disconnect { background: #ef4444; color: white; display: none; }
+        .status-container { display: flex; align-items: center; font-size: 14px; }
+        .status-dot { height: 12px; width: 12px; background-color: #ef4444; border-radius: 50%; display: inline-block; margin-right: 8px; }
+        .status-active { background-color: #22c55e; }
+        
+        .grid-container { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 25px; }
+        .card { background: #1e293b; padding: 20px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+        h3 { margin-top: 0; color: #94a3b8; border-bottom: 1px solid #334155; padding-bottom: 8px; font-size: 16px; text-transform: uppercase; letter-spacing: 0.5px; }
+        .metric-group { margin: 15px 0; }
+        .metric-label { font-size: 12px; color: #94a3b8; text-transform: uppercase; }
+        .metric-value { font-size: 24px; font-weight: bold; color: #f8fafc; }
+        .sub-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 15px; background: #0f172a; padding: 10px; border-radius: 6px; text-align: center; }
+        
+        .console-box { background: #020617; border: 1px solid #334155; padding: 15px; border-radius: 8px; font-family: 'Courier New', monospace; max-height: 250px; overflow-y: auto; color: #34d399; font-size: 13px; line-height: 1.5; }
+        .timestamp { color: #64748b; margin-right: 8px; }
+    </style>
+</head>
+<body>
+
+<div class="wrapper">
+    <div class="header-panel">
+        <div>
+            <h2 style="margin:0; color:#fff; letter-spacing: 1px;">VENTICOOL HARDWARE LINK</h2>
+            <p style="margin:5px 0 0 0; color:#94a3b8; font-size:13px;">Web Serial COM Engine (No Backend)</p>
+        </div>
+        <div class="status-container">
+            <span class="status-dot" id="connectionDot"></span>
+            <span id="statusText" style="margin-right: 15px; color: #94a3b8;">Disconnected</span>
+            <button class="btn btn-connect" id="connectBtn" onclick="connectSerialPort()">Connect HC-05</button>
+            <button class="btn btn-disconnect" id="disconnectBtn" onclick="disconnectSerialPort()">Disconnect</button>
+        </div>
+    </div>
+
+    <div class="grid-container">
+        <div class="card">
+            <h3>Actuator Fan Tracks</h3>
+            <div class="metric-group">
+                <div class="metric-label">Intake Fan (<span id="lblAirInMode" style="font-weight:bold;">--</span>)</div>
+                <div class="metric-value" id="lblAirInSpd">0 PWM</div>
+            </div>
+            <div class="metric-group">
+                <div class="metric-label">Exhaust Fan (<span id="lblExhaustMode" style="font-weight:bold;">--</span>)</div>
+                <div class="metric-value" id="lblExhaustSpd">0 PWM</div>
+            </div>
+        </div>
+        
+        <div class="card">
+            <h3>Thermal Matrix</h3>
+            <div class="metric-group">
+                <div class="metric-label">System Average Temperature</div>
+                <div class="metric-value" style="color:#f59e0b;" id="lblSysAvg">0.00 °C</div>
+            </div>
+            <div class="sub-metrics">
+                <div>
+                    <div style="font-size: 10px; color: #94a3b8;">CABIN</div>
+                    <div style="font-weight: bold; color: #38bdf8;" id="lblTempCabin">--</div>
+                </div>
+                <div>
+                    <div style="font-size: 10px; color: #94a3b8;">COMP</div>
+                    <div style="font-weight: bold; color: #38bdf8;" id="lblTempComp">--</div>
+                </div>
+                <div>
+                    <div style="font-size: 10px; color: #94a3b8;">AIR IN</div>
+                    <div style="font-weight: bold; color: #38bdf8;" id="lblTempIn">--</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>Live Serial Stream Console Logs</h3>
+        <div class="console-box" id="terminalConsole">
+            [System] Ready. Ensure HC-05 is paired to your Mac via Bluetooth Settings, then click 'Connect HC-05'...
+        </div>
+    </div>
+</div>
+
+<script>
+    let port = null;
+    let keepReading = true;
+    let reader = null;
+    let readBuffer = "";
+
+    async function connectSerialPort() {
+        try {
+            logToConsole("Requesting Serial Device Selector connection portal...");
+            
+            // 1. Prompt user to select the virtual COM port linked to HC-05
+            port = await navigator.serial.requestPort();
+            
+            logToConsole("Port selected. Opening serial stream line at 9600 Baud...");
+            
+            // 2. Open port connection (Typical baud rates for HC-05 are 9600 or 38400)
+            await port.open({ baudRate: 38400 });
+            
+            logToConsole("Serial link established. Spinning up background tracking streams...");
+            
+            // Update UI State indicators
+            document.getElementById("connectionDot").classList.add("status-active");
+            document.getElementById("statusText").innerText = "Connected";
+            document.getElementById("statusText").style.color = "#22c55e";
+            document.getElementById("connectBtn").style.display = "none";
+            document.getElementById("disconnectBtn").style.display = "inline-block";
+
+            keepReading = true;
+            readSerialDataStream();
+
+        } catch (error) {
+            logToConsole(`[ERROR] Connection failed: ${error.message}`);
+            console.error(error);
+        }
+    }
+
+    async function readSerialDataStream() {
+        const textDecoder = new TextDecoderStream();
+        const readableStreamClosed = port.readable.pipeTo(textDecoder.writable);
+        const inputStream = textDecoder.readable;
+        reader = inputStream.getReader();
+
+        try {
+            while (port.readable && keepReading) {
+                const { value, done } = await reader.read();
+                if (done) {
+                    break;
+                }
+                if (value) {
+                    readBuffer += value;
+                    
+                    // Slice stream chunks cleanly at incoming newline tags
+                    if (readBuffer.includes('\n')) {
+                        const lines = readBuffer.split('\n');
+                        readBuffer = lines.pop(); // Keep remaining segment cached
+
+                        for (const line of lines) {
+                            if (line.trim()) {
+                                parseTelemetryPacket(line.trim());
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (error) {
+            logToConsole(`[STREAM ERROR] Data breakdown: ${error.message}`);
+        } finally {
+            reader.releaseLock();
+        }
+    }
+
+    function parseTelemetryPacket(jsonString) {
+        logToConsole(`[RX DATA] ${jsonString}`);
+
+        try {
+            const data = JSON.parse(jsonString);
+            
+            // UI rendering maps
+            document.getElementById("lblAirInMode").innerText = data.air_in_mode || "--";
+            document.getElementById("lblExhaustMode").innerText = data.exhaust_mode || "--";
+            document.getElementById("lblAirInSpd").innerText = `${data.air_in_spd ?? 0} PWM`;
+            document.getElementById("lblExhaustSpd").innerText = `${data.exhaust_spd ?? 0} PWM`;
+            document.getElementById("lblSysAvg").innerText = `${(data.sys_avg ?? 0.00).toFixed(2)} °C`;
+            
+            document.getElementById("lblTempCabin").innerText = data.cabin ? `${data.cabin.temp}°C` : "--";
+            document.getElementById("lblTempComp").innerText = data.comp ? `${data.comp.temp}°C` : "--";
+            document.getElementById("lblTempIn").innerText = data.air_in ? `${data.air_in.temp}°C` : "--";
+
+        } catch (err) {
+            // Log raw message if it's a console shortcut command instead of strict JSON payload
+            logToConsole(`[Text Notice]: ${jsonString}`);
+        }
+    }
+
+    async function disconnectSerialPort() {
+        keepReading = false;
+        if (reader) {
+            await reader.cancel();
+        }
+        if (port) {
+            await port.close();
+        }
+        
+        document.getElementById("connectionDot").classList.remove("status-active");
+        document.getElementById("statusText").innerText = "Disconnected";
+        document.getElementById("statusText").style.color = "#94a3b8";
+        document.getElementById("connectBtn").style.display = "inline-block";
+        document.getElementById("disconnectBtn").style.display = "none";
+        logToConsole("Serial interface port successfully closed.");
+    }
+
+    function logToConsole(message) {
+        const consoleBox = document.getElementById("terminalConsole");
+        const time = new Date().toLocaleTimeString();
+        consoleBox.innerHTML = `<div><span class="timestamp">[${time}]</span>${message}</div>` + consoleBox.innerHTML;
+    }
+</script>
+</body>
+</html>
